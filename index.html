@@ -103,7 +103,7 @@ body.cfg{background:#2a2438;flex-direction:column}
 .cfg .phone::before{content:"MODO CONFIGURAÇÃO";position:absolute;left:50%;top:calc(var(--u)*-6);transform:translateX(-50%);font-size:calc(var(--u)*3.6);font-weight:700;color:#ffd21f;letter-spacing:.08em;white-space:nowrap}
 
 /* cadeado do adulto */
-#gear{position:fixed;top:calc(env(safe-area-inset-top) + 8px);right:calc(env(safe-area-inset-right) + 8px);width:44px;height:44px;border-radius:50%;border:0;
+#gear{touch-action:none;position:fixed;top:calc(env(safe-area-inset-top) + 8px);right:calc(env(safe-area-inset-right) + 8px);width:44px;height:44px;border-radius:50%;border:0;
   background:#ffffff66;color:#5b3a6e;font-size:20px;opacity:.5;overflow:hidden;cursor:pointer;display:grid;place-items:center;z-index:5}
 #gear::after{content:"";position:absolute;left:0;bottom:0;height:100%;width:100%;background:#8657b4;opacity:.35;transform:scaleY(0);transform-origin:bottom;transition:transform 0s}
 #gear.hold::after{transform:scaleY(1);transition:transform 2s linear}
@@ -257,8 +257,9 @@ function noteStorage(){$('#storeNote').textContent=idbOK?'Os sons ficam salvos n
 let ctx=null,master=null,level=4,curSrc=null,curEl=null,talkTok=0;
 const GAIN=[.1,.28,.5,.75,1];
 try{const l=+localStorage.getItem('tel-vol');if(l>=1&&l<=5)level=l}catch(e){}
+function session(t){try{if(navigator.audioSession&&navigator.audioSession.type!==t)navigator.audioSession.type=t}catch(e){}}
 function audio(resume){
-  try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch(e){}
+  session(rec.active||rec.starting?'auto':'playback');
   if(!ctx){const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return null;ctx=new AC();master=ctx.createGain();master.gain.value=GAIN[level-1];master.connect(ctx.destination)}
   if(resume&&ctx.state!=='running')ctx.resume().catch(()=>{});
   return ctx;
@@ -323,10 +324,15 @@ async function startRec(target){
   if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia||typeof MediaRecorder==='undefined'){
     toast('Este navegador não consegue gravar. Abra a página em um endereço https (ou localhost) com Chrome ou Safari atualizado.',8000);return;
   }
-  audio(true);stopAll();rec.starting=true;renderRec();
+  rec.starting=true;audio(true);stopAll();renderRec();
   let stream;
   try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}})}
-  catch(e){rec.starting=false;renderRec();
+  catch(e0){
+    if(e0&&e0.name!=='NotAllowedError'){try{session('auto');stream=await navigator.mediaDevices.getUserMedia({audio:true})}catch(e1){}}
+    if(stream)e0=null;
+    if(e0){var e=e0}
+  }
+  if(!stream){rec.starting=false;renderRec();
     toast(e&&e.name==='NotAllowedError'?'Microfone bloqueado. Permita o microfone para este site nas configurações do navegador.':'Não consegui abrir o microfone ('+((e&&e.name)||'erro')+').',8000);return}
   const mime=['audio/webm;codecs=opus','audio/mp4','audio/webm','audio/ogg;codecs=opus'].find(m=>MediaRecorder.isTypeSupported&&MediaRecorder.isTypeSupported(m));
   let mr;try{mr=new MediaRecorder(stream,mime?{mimeType:mime}:undefined)}
@@ -344,7 +350,7 @@ function stopRec(){
   try{rec.mr.stop()}catch(e){}renderRec();
 }
 async function finishRec(mr,stream,chunks,target,ms){
-  stream.getTracks().forEach(t=>t.stop());
+  stream.getTracks().forEach(t=>t.stop());session('playback');
   const blob=new Blob(chunks,{type:mr.mimeType||'audio/webm'});
   if(ms<350||blob.size<600){say('🙂',900);toast('Gravação muito curta. Tente de novo.',2500);return}
   await setSound(target,await blob.arrayBuffer(),blob.type);
@@ -416,7 +422,9 @@ document.addEventListener('touchstart',()=>{},{passive:true});
 (function(){
   const g=$('#gear');let t=null;
   const clear=()=>{clearTimeout(t);g.classList.remove('hold')};
-  g.addEventListener('pointerdown',()=>{g.classList.add('hold');t=setTimeout(()=>{clear();setMode(true)},2000)});
+  g.addEventListener('pointerdown',e=>{
+    e.preventDefault();try{g.setPointerCapture(e.pointerId)}catch(_){}
+    clearTimeout(t);g.classList.add('hold');t=setTimeout(()=>{clear();setMode(true)},1800)});
   ['pointerup','pointerleave','pointercancel'].forEach(ev=>g.addEventListener(ev,clear));
 })();
 function setMode(cfg){
