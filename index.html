@@ -237,8 +237,7 @@ function layout(){
 addEventListener('resize',layout);
 
 /* ============ armazenamento (IndexedDB + memória) ============ */
-const sounds=new Map(); // id -> {ab, type}
-const bufs=new Map();   // id -> AudioBuffer
+const sounds=new Map(); // id -> {ab, type, ms}
 let idbOK=true,dbP=null;
 function openDB(){
   if(!dbP)dbP=new Promise((res,rej)=>{try{const r=indexedDB.open('telefone-divertido',1);r.onupgradeneeded=()=>r.result.createObjectStore('sounds');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error);r.onblocked=()=>rej(new Error('blocked'))}catch(e){rej(e)}});
@@ -253,69 +252,68 @@ async function dbLoad(){
 }
 function noteStorage(){$('#storeNote').textContent=idbOK?'Os sons ficam salvos neste aparelho/navegador. Faça um backup de vez em quando.':'⚠ Este navegador não deixou salvar: os sons somem ao fechar a página. Use um endereço https e não a aba anônima.'}
 
-/* ============ áudio ============ */
-let ctx=null,master=null,level=4,curSrc=null,curEl=null,talkTok=0;
+/* ============ áudio (tudo por <audio>: toca mesmo com a chave de silencioso do iPhone) ============ */
+let level=4,cur=null,talkTok=0;
 const GAIN=[.1,.28,.5,.75,1];
 try{const l=+localStorage.getItem('tel-vol');if(l>=1&&l<=5)level=l}catch(e){}
 function session(t){try{if(navigator.audioSession&&navigator.audioSession.type!==t)navigator.audioSession.type=t}catch(e){}}
-function audio(resume){
-  session(rec.active||rec.starting?'auto':'playback');
-  if(!ctx){const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return null;ctx=new AC();master=ctx.createGain();master.gain.value=GAIN[level-1];master.connect(ctx.destination)}
-  if(resume&&ctx.state!=='running')ctx.resume().catch(()=>{});
-  return ctx;
-}
-async function decodeFor(id){
-  const s=sounds.get(id),c=audio(false);if(!s||!c)return;
-  try{
-    const b=await new Promise((res,rej)=>{const p=c.decodeAudioData(s.ab.slice(0),res,rej);if(p&&p.catch)p.catch(rej)});
-    if(sounds.get(id)===s){bufs.set(id,b);refreshPanel()}
-  }catch(e){/* sem decodificação: toca por <audio> */}
-}
+function audio(){session(rec.active||rec.starting?'auto':'playback')}
 function setTalking(on){talkTok++;$('#screen').classList.toggle('talking',on)}
-function stopAll(){
-  try{curSrc&&curSrc.stop()}catch(e){}curSrc=null;
-  if(curEl){try{curEl.pause()}catch(e){}curEl=null}
-  setTalking(false);
+function stopAll(){if(cur){try{cur.pause()}catch(e){}cur=null}setTalking(false)}
+const els=new Map(),beeps=new Map();
+function dropEl(id){const el=els.get(id);if(el){try{el.pause()}catch(e){}URL.revokeObjectURL(el.dataset.url);els.delete(id)}}
+function getEl(id){
+  let el=els.get(id);if(el)return el;
+  const s=sounds.get(id);if(!s)return null;
+  const url=URL.createObjectURL(new Blob([s.ab],{type:s.type}));
+  el=new Audio();el.preload='auto';el.dataset.url=url;el.src=url;els.set(id,el);return el;
 }
 const SCALE=[0,2,4,7,9,12,14,16,19,21];
-function beep(id,low){
-  const c=audio(true);if(!c)return;
-  const i=Math.max(0,ORDER.indexOf(id));
-  const semis=SCALE[i%SCALE.length]+12*(Math.floor(i/SCALE.length)%2);
-  const f=low?196:261.63*Math.pow(2,semis/12),t=c.currentTime,o=c.createOscillator(),g=c.createGain();
-  o.type='triangle';o.frequency.setValueAtTime(f,t);if(low)o.frequency.exponentialRampToValueAtTime(f*.6,t+.25);
-  g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(.5,t+.012);g.gain.exponentialRampToValueAtTime(.001,t+.3);
-  o.connect(g);g.connect(master);o.start(t);o.stop(t+.32);
-  setTalking(true);const tok=talkTok;setTimeout(()=>{if(tok===talkTok)setTalking(false)},280);
+function wavUrl(f,low){
+  const sr=22050,n=Math.floor(sr*.3),b=new ArrayBuffer(44+n*2),v=new DataView(b);
+  const w=(o,t)=>{for(let i=0;i<t.length;i++)v.setUint8(o+i,t.charCodeAt(i))};
+  w(0,'RIFF');v.setUint32(4,36+n*2,true);w(8,'WAVEfmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);
+  v.setUint32(24,sr,true);v.setUint32(28,sr*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,'data');v.setUint32(40,n*2,true);
+  let ph=0;
+  for(let i=0;i<n;i++){
+    const t=i/sr,fr=low?f*(1-.4*t/.3):f;ph+=fr/sr;
+    const tri=2*Math.abs(2*(ph-Math.floor(ph+.5)))-1,env=Math.min(1,t/.01)*Math.exp(-t*9);
+    v.setInt16(44+i*2,Math.round(tri*env*.7*32767),true);
+  }
+  return URL.createObjectURL(new Blob([b],{type:'audio/wav'}));
+}
+function beepEl(id,low){
+  const k=id+(low?'L':'');let el=beeps.get(k);
+  if(!el){
+    const i=Math.max(0,ORDER.indexOf(id)),semis=SCALE[i%SCALE.length]+12*(Math.floor(i/SCALE.length)%2);
+    el=new Audio(wavUrl(low?196:261.63*Math.pow(2,semis/12),low));el.preload='auto';beeps.set(k,el);
+  }
+  return el;
+}
+function playEl(el){
+  stopAll();
+  try{el.currentTime=0}catch(e){}
+  el.volume=GAIN[level-1];
+  el.onended=()=>{if(cur===el){cur=null;setTalking(false)}};
+  cur=el;setTalking(true);
+  const p=el.play();
+  if(p&&p.catch)p.catch(()=>{if(cur===el){cur=null;setTalking(false)}});
 }
 function play(id){
-  const c=audio(true);stopAll();
-  const s=sounds.get(id);
-  if(!s){beep(id,id==='playrec');return false}
-  const b=bufs.get(id);
-  if(b&&c){
-    const src=c.createBufferSource();src.buffer=b;src.connect(master);
-    src.onended=()=>{if(curSrc===src){curSrc=null;setTalking(false)}};
-    curSrc=src;src.start();setTalking(true);return true;
-  }
-  const url=URL.createObjectURL(new Blob([s.ab],{type:s.type}));
-  const el=new Audio(url);el.volume=GAIN[level-1];
-  el.onended=()=>{if(curEl===el){curEl=null;setTalking(false)}URL.revokeObjectURL(url)};
-  curEl=el;el.play().catch(()=>{});setTalking(true);return true;
+  audio();
+  const el=getEl(id);
+  if(el){playEl(el);return true}
+  playEl(beepEl(id,id==='playrec'));return false;
 }
-function setLevel(n){
-  level=n;if(master)master.gain.value=GAIN[n-1];
-  try{localStorage.setItem('tel-vol',n)}catch(e){}
-  renderVol();
-}
+function setLevel(n){level=n;try{localStorage.setItem('tel-vol',n)}catch(e){}renderVol()}
 function renderVol(){document.querySelectorAll('.seg').forEach(s=>s.classList.toggle('on',+s.dataset.lv<=level))}
 
-async function setSound(id,ab,type){
-  sounds.set(id,{ab,type});bufs.delete(id);refreshPanel();
+async function setSound(id,ab,type,ms){
+  sounds.set(id,{ab,type,ms:ms||0});dropEl(id);refreshPanel();
   try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
-  await dbPut(id,{ab,type});decodeFor(id);
+  await dbPut(id,{ab,type,ms:ms||0});
 }
-async function delSound(id){sounds.delete(id);bufs.delete(id);refreshPanel();await dbDel(id)}
+async function delSound(id){sounds.delete(id);dropEl(id);refreshPanel();await dbDel(id)}
 
 /* ============ gravação ============ */
 const rec={active:false,starting:false,mr:null,target:null,t0:0,ms:0,chunks:[],timer:null,tick:null};
@@ -324,7 +322,7 @@ async function startRec(target){
   if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia||typeof MediaRecorder==='undefined'){
     toast('Este navegador não consegue gravar. Abra a página em um endereço https (ou localhost) com Chrome ou Safari atualizado.',8000);return;
   }
-  rec.starting=true;audio(true);stopAll();renderRec();
+  rec.starting=true;audio();stopAll();renderRec();
   let stream;
   try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}})}
   catch(e0){
@@ -353,7 +351,7 @@ async function finishRec(mr,stream,chunks,target,ms){
   stream.getTracks().forEach(t=>t.stop());session('playback');
   const blob=new Blob(chunks,{type:mr.mimeType||'audio/webm'});
   if(ms<350||blob.size<600){say('🙂',900);toast('Gravação muito curta. Tente de novo.',2500);return}
-  await setSound(target,await blob.arrayBuffer(),blob.type);
+  await setSound(target,await blob.arrayBuffer(),blob.type,ms);
   say('👍',1100);
 }
 function renderRec(){
@@ -386,8 +384,8 @@ function refreshPanel(){
   if(!sel){n.textContent='Toque numa tecla do telefone';s.textContent='Escolha a tecla e grave o som que ela vai fazer.'}
   else{
     n.textContent=NAMES[sel].name;
-    const b=bufs.get(sel);
-    s.textContent=sounds.has(sel)?'✅ Som gravado'+(b?' ('+b.duration.toFixed(1).replace('.',',')+' s)':'')+'. Gravar de novo substitui.':'Sem som: faz um “bip” padrão. Grave para trocar.';
+    const sd=sounds.get(sel);
+    s.textContent=sounds.has(sel)?'✅ Som gravado'+(sd&&sd.ms?' ('+(sd.ms/1000).toFixed(1).replace('.',',')+' s)':'')+'. Gravar de novo substitui.':'Sem som: faz um “bip” padrão. Grave para trocar.';
   }
   $('#pPlay').disabled=!sel;
   $('#pDel').disabled=!sel||!sounds.has(sel);
@@ -397,7 +395,7 @@ function refreshPanel(){
 }
 
 function pressKey(id,el){
-  audio(true);
+  audio();
   if(id==='rec'){pop(el);if(rec.active){stopRec()}else startRec('kid');return}
   if(id==='playrec'){pop(el);if(rec.active)stopRec();const ok=play('kid');say(ok?'▶️':'🤔',900);return}
   if(id.startsWith('vol')){setLevel(+el.dataset.lv);play('music');return}
@@ -407,13 +405,8 @@ function pressKey(id,el){
   say(NAMES[id].sym,1100);
   play(id);
 }
-$('#phone').addEventListener('pointerdown',e=>{
-  if(e.pointerType==='mouse'&&e.button!==0)return;
-  const el=e.target.closest('[data-id]');if(!el)return;
-  e.preventDefault();pressKey(el.dataset.id,el);
-});
-$('#phone').addEventListener('click',e=>{ // teclado (Enter/Espaço) gera click com detail 0
-  if(e.detail!==0)return;const el=e.target.closest('[data-id]');if(el)pressKey(el.dataset.id,el);
+$('#phone').addEventListener('click',e=>{
+  const el=e.target.closest('[data-id]');if(el)pressKey(el.dataset.id,el);
 });
 addEventListener('contextmenu',e=>e.preventDefault());
 document.addEventListener('touchstart',()=>{},{passive:true});
@@ -450,10 +443,12 @@ $('#kidDel').onclick=async()=>{await delSound('kid');toast('Gravação da crian�
 $('#pFile').onchange=async e=>{
   const f=e.target.files&&e.target.files[0];e.target.value='';if(!f||!sel)return;
   if(f.size>8*1024*1024){toast('Arquivo muito grande (máx. 8 MB).');return}
-  const ab=await f.arrayBuffer(),c=audio(true);
-  try{await new Promise((res,rej)=>{const p=c.decodeAudioData(ab.slice(0),res,rej);if(p&&p.catch)p.catch(rej)})}
-  catch(err){toast('Não consegui ler esse áudio. Tente MP3, M4A, WAV ou OGG.',6000);return}
-  await setSound(sel,ab,f.type||'audio/mpeg');say(NAMES[sel].sym,900);
+  const ab=await f.arrayBuffer(),type=f.type||'audio/mpeg',url=URL.createObjectURL(new Blob([ab],{type}));
+  const ok=await new Promise(res=>{const a=new Audio(),t=setTimeout(()=>res(false),6000);a.preload='metadata';
+    a.onloadedmetadata=()=>{clearTimeout(t);res(true)};a.onerror=()=>{clearTimeout(t);res(false)};a.src=url;a.load()});
+  URL.revokeObjectURL(url);
+  if(!ok){toast('Não consegui ler esse áudio. Tente MP3, M4A, WAV ou OGG.',6000);return}
+  await setSound(sel,ab,type,0);say(NAMES[sel].sym,900);
 };
 
 /* backup */
@@ -482,7 +477,6 @@ addEventListener('visibilitychange',()=>{if(document.hidden){stopRec();stopAll()
   layout();renderVol();noteStorage();
   for(const [id,v] of await dbLoad()){if(v&&v.ab&&(NAMES[id]||id==='kid')){sounds.set(id,v)}}
   noteStorage();refreshPanel();
-  sounds.forEach((_,id)=>decodeFor(id));
 })();
 </script>
 </body>
