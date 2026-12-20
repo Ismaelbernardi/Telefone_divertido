@@ -165,6 +165,40 @@ body.unread:not(.cfg) .key.mail{animation:shake 1.6s ease-in-out infinite}
 .key.holding{animation:holdring .7s linear forwards}
 body.cfg .ndot,body.cfg .nbadge{display:none!important}
 #peerCode{flex:2;min-width:0;border:2px solid #d9cdea;border-radius:12px;padding:9px 10px;font:600 14px ui-monospace,Menlo,monospace;letter-spacing:.04em;text-transform:uppercase}
+
+/* ---------- jogo pode / não pode ---------- */
+.gscreen{display:none;flex:119 1 0;flex-direction:column;gap:calc(var(--u)*1.8);min-height:0}
+body.ingame .mid,body.ingame .emo,body.ingame .apps{display:none}
+body.ingame .gscreen{display:flex}
+.gcard{flex:1 1 0;min-height:0;position:relative;border:0;padding:0;margin:0;background:#fff;border-radius:calc(var(--u)*4);overflow:hidden;display:grid;place-items:center;cursor:pointer;touch-action:manipulation;
+  box-shadow:inset 0 0 0 calc(var(--u)*.9) var(--emob)}
+.gcard img{width:100%;height:100%;object-fit:contain;display:block;pointer-events:none}
+.gcard::after{content:"";position:absolute;inset:0;border-radius:inherit;border:calc(var(--u)*1.6) solid transparent;pointer-events:none;transition:border-color .2s}
+.gcard.ok::after{border-color:#22c55e}
+.gcard.hint::after{border-color:#ffd21f}
+.gbadge{position:absolute;right:calc(var(--u)*2);top:calc(var(--u)*2);font-style:normal;font-size:calc(var(--u)*11);line-height:1;background:#fff;border-radius:50%;padding:calc(var(--u)*.8);box-shadow:0 0 0 calc(var(--u)*.5) #0002}
+.gbadge:empty{display:none}
+.gstar{position:absolute;inset:0;display:none;place-items:center;font-size:calc(var(--u)*38);background:#fff}
+.gcard.end .gstar{display:grid}
+.gcard.end img{display:none}
+.gkeys{flex:0 0 calc(var(--u)*25);display:grid;grid-template-columns:1fr .55fr 1fr;gap:calc(var(--u)*1.6)}
+.gkeys .key{grid-template-rows:auto auto;align-content:center;row-gap:calc(var(--u)*.4)}
+.glab{font-size:calc(var(--u)*3.3);font-weight:700;color:#3b2a57;line-height:1}
+.ghome{border-radius:calc(var(--u)*4.2);background:var(--band);font-size:calc(var(--u)*9);box-shadow:inset 0 0 0 calc(var(--u)*.9) var(--scrb)}
+.key.gdim{opacity:.28;pointer-events:none}
+@keyframes gpulse{from{box-shadow:inset 0 0 0 calc(var(--u)*.9) var(--wb),0 0 0 0 #ffd21f}to{box-shadow:inset 0 0 0 calc(var(--u)*.9) var(--wb),0 0 0 calc(var(--u)*1.8) #ffd21f}}
+.key.gpulse{animation:gpulse .8s ease-in-out infinite alternate}
+body.noanim *,body.noanim *::before,body.noanim *::after{animation:none!important;transition:none!important}
+#deckGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(62px,1fr));gap:6px;margin-top:6px}
+.th{position:relative;border:3px solid transparent;border-radius:10px;padding:0;background:#efe8f7;aspect-ratio:1;overflow:hidden;cursor:pointer}
+.th img{width:100%;height:100%;object-fit:cover;display:block}
+.th i{position:absolute;right:2px;top:2px;font-style:normal;font-size:13px;background:#fff;border-radius:50%;width:20px;height:20px;display:grid;place-items:center}
+.th.sel{border-color:#7a55b3}
+#cardEd{display:flex;flex-direction:column;gap:8px;margin-top:8px}
+#cPrev{max-height:170px;max-width:100%;border-radius:10px;object-fit:contain;align-self:center;background:#f3effa}
+#panel #cYes.on{background:#22a45d;color:#fff}
+#panel #cNo.on{background:#e8362f;color:#fff}
+#cName{border:2px solid #d9cdea;border-radius:12px;padding:9px 10px;font:500 14px system-ui,sans-serif}
 </style>
 </head>
 <body>
@@ -200,6 +234,14 @@ body.cfg .ndot,body.cfg .nbadge{display:none!important}
       <div class="mid" id="mid"></div>
       <div class="emo" id="emo"></div>
       <div class="apps" id="apps"></div>
+      <div class="gscreen" id="game">
+        <button class="gcard" id="gcard" data-id="gcard" aria-label="Cartão"><img id="gimg" alt=""><i class="gbadge" id="gbadge"></i><span class="gstar">⭐</span></button>
+        <div class="gkeys">
+          <button class="key hang" id="gno" data-id="gno" aria-label="Não pode"></button>
+          <button class="key ghome" id="ghome" data-id="ghome" aria-label="Sair do jogo: segure">🏠</button>
+          <button class="key call" id="gyes" data-id="gyes" aria-label="Pode"></button>
+        </div>
+      </div>
     </div>
     <div class="home"></div>
   </div>
@@ -226,6 +268,26 @@ body.cfg .ndot,body.cfg .nbadge{display:none!important}
   <div class="row">
     <label class="pb sm" style="text-align:center">📁 Usar arquivo de áudio<input type="file" id="pFile" accept="audio/*" hidden></label>
   </div>
+  <details id="gameBox">
+    <summary>🎮 Jogo pode / não pode (cartões com fotos)</summary>
+    <div class="st" style="margin-top:8px">Adicione fotos, marque cada uma como Pode ou Não pode e, se quiser, grave a sua voz. Cartões sem marcação ficam de fora. Cada rodada sorteia até 10 cartões. Para a criança entrar no jogo: segurar o ícone da câmera 📷.</div>
+    <div class="row" style="margin-top:6px">
+      <label class="pb sm" style="text-align:center">📷 Adicionar fotos<input type="file" id="cFiles" accept="image/*" multiple hidden></label>
+      <button class="pb sm ok" id="gPlay" style="font-size:14px;padding:9px 8px">▶ Testar o jogo</button>
+    </div>
+    <div class="st" id="deckInfo" style="margin-top:6px"></div>
+    <div id="deckGrid"></div>
+    <div id="cardEd" hidden>
+      <img id="cPrev" alt="">
+      <div class="row"><button class="pb" id="cYes">✅ Pode</button><button class="pb" id="cNo">❌ Não pode</button></div>
+      <input id="cName" maxlength="80" placeholder="Anotação (opcional, só para você)" autocomplete="off">
+      <div class="row"><button class="pb sm rec" id="cRec">🎤 Gravar voz</button><button class="pb sm" id="cPlayV">▶ Ouvir</button><button class="pb sm del" id="cVDel">Apagar voz</button></div>
+      <button class="pb sm del" id="cDel">🗑 Apagar cartão</button>
+    </div>
+    <div class="st" style="margin-top:10px"><b>Opções do jogo</b></div>
+    <div class="row"><button class="pb sm" id="oSnd"></button><button class="pb sm" id="oAnim"></button><button class="pb sm" id="oVoice"></button></div>
+    <div class="st" id="gStat" style="margin-top:6px"></div>
+  </details>
   <details>
     <summary>Mais opções (backup, gravação da criança e conexão)</summary>
     <div class="row" style="margin-top:8px">
@@ -520,6 +582,7 @@ function renderRec(){
   kidRec.classList.toggle('recording',rec.active&&rec.target==='kid');
   kidRec.classList.toggle('wait',rec.starting);
   $('#playBtn').classList.toggle('empty',!sounds.has('kid'));
+  renderCardRec();
   const pr=$('#pRec');
   if(rec.active&&rec.target===sel){pr.className='pb stop';pr.textContent='⏹ Parar ('+Math.round((Date.now()-rec.t0)/1000)+'s)';pr.disabled=false}
   else{pr.className='pb rec';pr.textContent='🎤 Gravar';pr.disabled=!sel||rec.active||rec.starting}
@@ -552,11 +615,14 @@ function refreshPanel(){
   $('#pDel').disabled=!sel||!sounds.has(sel);
   $('#pDel').textContent='🗑 Apagar';delArm=null;
   $('#kidDel').disabled=!sounds.has('kid');
-  renderRec();drawTrim();renderFx();
+  renderRec();drawTrim();renderFx();renderDeck();
 }
 
 function pressKey(id,el){
   audio();
+  if(id==='gyes'||id==='gno'){pop(el);gameAnswer(id==='gyes');return}
+  if(id==='gcard'){gameCard();return}
+  if(id==='ghome'){pop(el);return}
   if(id==='rec'){pop(el);if(rec.active){stopRec()}else startRec('kid');return}
   if(id==='playrec'){pop(el);if(rec.active)stopRec();const ok=play('kid');say(ok?'▶️':'🤔',900);return}
   if(id.startsWith('vol')){setLevel(+el.dataset.lv);play('music');return}
@@ -566,7 +632,7 @@ function pressKey(id,el){
   say(NAMES[id].sym,1100);
   play(id);
 }
-const fast=id=>!!NAMES[id]||id==='playrec';   // teclas que fazem som disparam no instante do toque
+const fast=id=>!!NAMES[id]||id==='playrec'||id==='gyes'||id==='gno'||id==='ghome';   // teclas que fazem som disparam no instante do toque
 let downId=null;
 $('#phone').addEventListener('pointerdown',e=>{
   if(e.pointerType==='mouse'&&e.button!==0)return;
@@ -596,6 +662,7 @@ document.addEventListener('touchstart',()=>{},{passive:true});
 })();
 function setMode(cfg){
   stopRec();stopAll();sel=null;endHold(false);
+  if(cfg)exitGame();
   if(!cfg)closePair();
   document.body.classList.toggle('cfg',cfg);
   layout();refreshPanel();say(GREET);
@@ -638,7 +705,8 @@ function unb64(s){const bin=atob(s),u=new Uint8Array(bin.length);for(let i=0;i<b
 $('#bBackup').onclick=()=>{
   const out={app:'telefone-divertido',v:1,kidFx,sounds:{}};
   sounds.forEach((v,id)=>{if(id!=='kid'&&id!=='inbox')out.sounds[id]={type:v.type,data:b64(v.ab),ms:v.ms,t0:v.t0,t1:v.t1,fx:v.fx}});
-  if(!Object.keys(out.sounds).length){toast('Ainda não há sons gravados para guardar.');return}
+  out.cards={};cards.forEach((v,id)=>{out.cards[id]={type:v.type,data:b64(v.ab),ok:v.ok,name:v.name||''}});
+  if(!Object.keys(out.sounds).length&&!cards.size){toast('Ainda não há sons gravados para guardar.');return}
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(out)],{type:'application/json'}));
   a.download='telefone-divertido-backup.json';document.body.appendChild(a);a.click();a.remove();toast('Backup salvo.',2500);
 };
@@ -647,7 +715,9 @@ $('#bRestore').onchange=async e=>{
   try{
     const j=JSON.parse(await f.text());if(j.app!=='telefone-divertido')throw 0;
     if(FX[j.kidFx]){kidFx=j.kidFx;try{localStorage.setItem('tel-fx-kid'+NS,kidFx)}catch(e){}renderFx()}
-    let n=0;for(const [id,v] of Object.entries(j.sounds||{})){if(!NAMES[id])continue;await setSound(id,unb64(v.data),v.type,v.ms,v.t0,v.t1,v.fx);n++}
+    let n=0;for(const [id,v] of Object.entries(j.sounds||{})){if(!NAMES[id]&&!/^cv\d+$/.test(id))continue;await setSound(id,unb64(v.data),v.type,v.ms,v.t0,v.t1,v.fx);n++}
+    for(const [id,v] of Object.entries(j.cards||{})){if(!/^card\d+$/.test(id)||!v||!v.data)continue;const c={ab:unb64(v.data),type:'image/jpeg',ok:v.ok===true||v.ok===false?v.ok:null,name:String(v.name||'').slice(0,80),card:1};cards.set(id,c);dropUrl(id);await dbPut(id,c);n++}
+    refreshPanel();
     toast(n+' som(ns) restaurado(s).',3000);
   }catch(err){toast('Esse arquivo não parece um backup deste telefone.',5000)}
 };
@@ -742,11 +812,17 @@ function readOther(){
 let copyArm=null;
 $('#copyOther').onclick=async()=>{
   const b=$('#copyOther');
-  if(!copyArm){copyArm=setTimeout(()=>{copyArm=null;b.textContent=COPY_LABEL},4000);b.textContent='Toque de novo: isso substitui os sons deste telefone';return}
+  if(!copyArm){copyArm=setTimeout(()=>{copyArm=null;b.textContent=COPY_LABEL},4000);b.textContent='Toque de novo: isso substitui os sons e cartões deste telefone';return}
   clearTimeout(copyArm);copyArm=null;b.textContent=COPY_LABEL;
   const list=await readOther();
   if(!list||!list.length){toast('Não encontrei sons no outro telefone. Abra o outro telefone neste mesmo aparelho e grave alguns sons antes.',7000);return}
-  let n=0;for(const [id,v] of list){if(id==='kid'||!NAMES[id]||!v||!v.ab)continue;await setSound(id,v.ab,v.type,v.ms,v.t0,v.t1,v.fx);n++}
+  let n=0;if(list.some(([id,v])=>/^card\d+$/.test(id)&&v&&v.card))await clearDeck();
+  for(const [id,v] of list){if(id==='kid'||id==='inbox'||!v||!v.ab)continue;
+    if(NAMES[id]||/^cv\d+$/.test(id))await setSound(id,v.ab,v.type,v.ms,v.t0,v.t1,v.fx);
+    else if(/^card\d+$/.test(id)&&v.card){cards.set(id,v);dropUrl(id);await dbPut(id,v)}
+    else continue;
+    n++}
+  refreshPanel();
   toast(n+' som(ns) copiado(s). Daqui para frente, cada telefone fica independente.',6000);
 };
 
@@ -957,9 +1033,13 @@ function holdable(id){
   if(cfgOn()||rec.active||rec.starting)return false;
   if(id==='call')return !!friend;
   if(id==='a3')return !!friend||sounds.has('inbox');
+  if(id==='a4')return playable().length>0;
+  if(id==='ghome')return true;
   return false;
 }
 function holdAct(id){
+  if(id==='a4'){enterGame();return}
+  if(id==='ghome'){exitGame();return}
   if(id==='call'){sendKid();return}
   if(sounds.has('inbox')){lsSet(K_NEW,null);renderUnread();say('✉️',1300);play('inbox')}else say('📭',1300);
 }
@@ -974,11 +1054,167 @@ function endHold(tap){
   if(tap&&!h.fired)pressKey(h.id,h.el);
 }
 
+/* ============ jogo pode / não pode ============ */
+const cards=new Map();   // 'card7' -> {ab,type,ok:true|false|null,name,card:1}; a voz do cartão é o som 'cv7'
+let selCard=null,deckSig='',nameT=null,delCardArm=null;
+const urls=new Map(),cnum=id=>+id.slice(4),vid=id=>'cv'+cnum(id);
+function imgUrl(id){let u=urls.get(id);if(!u){const c=cards.get(id);if(!c)return '';u=URL.createObjectURL(new Blob([c.ab],{type:c.type}));urls.set(id,u)}return u}
+function dropUrl(id){const u=urls.get(id);if(u){URL.revokeObjectURL(u);urls.delete(id)}}
+const playable=()=>[...cards.entries()].filter(([,c])=>c.ok===true||c.ok===false);
+async function removeCard(id){cards.delete(id);dropUrl(id);if(sounds.has(vid(id)))await delSound(vid(id));await dbDel(id);if(selCard===id)selCard=null;refreshPanel()}
+async function clearDeck(){for(const id of [...cards.keys()])await removeCard(id);for(const id of [...sounds.keys()])if(/^cv\d+$/.test(id))await delSound(id)}
+
+let gopt={snd:true,anim:true,voice:true};
+try{Object.assign(gopt,JSON.parse(lsGet('tel-gopt'+NS)||'{}'))}catch(e){}
+const saveOpt=()=>lsSet('tel-gopt'+NS,JSON.stringify(gopt));
+function renderOpts(){
+  $('#oSnd').textContent=gopt.snd?'🔔 Som de acerto: ligado':'🔕 Som de acerto: desligado';
+  $('#oAnim').textContent=gopt.anim?'✨ Animações: ligadas':'✨ Animações: desligadas';
+  $('#oVoice').textContent=gopt.voice?'🗣 Falar o cartão: ligado':'🗣 Falar o cartão: desligado';
+  document.body.classList.toggle('noanim',!gopt.anim);
+}
+[['#oSnd','snd'],['#oAnim','anim'],['#oVoice','voice']].forEach(([b,k])=>{$(b).onclick=()=>{gopt[k]=!gopt[k];saveOpt();renderOpts()}});
+function renderStat(){
+  let t=null;try{t=JSON.parse(lsGet('tel-gstat'+NS)||'null')}catch(e){}
+  $('#gStat').textContent=t?'Última rodada ('+new Date(t.t).toLocaleDateString('pt-BR')+'): '+t.first+' de '+t.n+' certos de primeira.':'Ainda sem rodadas.';
+}
+function renderCardRec(){
+  const b=$('#cRec');if(!b)return;const t=selCard?vid(selCard):null;
+  if(rec.active&&rec.target===t){b.className='pb sm stop';b.textContent='⏹ Parar ('+Math.round((Date.now()-rec.t0)/1000)+'s)';b.disabled=false}
+  else{b.className='pb sm rec';b.textContent='🎤 Gravar voz';b.disabled=!selCard||rec.active||rec.starting}
+}
+function renderDeck(){
+  if(selCard&&!cards.has(selCard))selCard=null;
+  const ids=[...cards.keys()].sort((a,b)=>cnum(a)-cnum(b));
+  const sig=ids.map(id=>id+':'+cards.get(id).ok).join(',')+'|'+selCard;
+  if(sig!==deckSig){
+    deckSig=sig;const g=$('#deckGrid');g.innerHTML='';
+    ids.forEach(id=>{const c=cards.get(id),b=document.createElement('button');b.className='th'+(id===selCard?' sel':'');
+      const im=new Image();im.src=imgUrl(id);im.alt='';b.appendChild(im);
+      const i=document.createElement('i');i.textContent=c.ok===true?'✅':c.ok===false?'❌':'❔';b.appendChild(i);
+      b.onclick=()=>{selCard=id;refreshPanel()};g.appendChild(b)});
+  }
+  const pl=playable(),yes=pl.filter(([,c])=>c.ok).length,no=pl.length-yes;
+  $('#deckInfo').textContent=cards.size?cards.size+' cartão(ões): '+yes+' pode, '+no+' não pode'+(cards.size>pl.length?', '+(cards.size-pl.length)+' sem marcação (fora do jogo)':'')+'.':'Nenhum cartão ainda.';
+  $('#gPlay').disabled=!pl.length;
+  const c=selCard&&cards.get(selCard);$('#cardEd').hidden=!c;
+  if(c){
+    $('#cPrev').src=imgUrl(selCard);$('#cYes').classList.toggle('on',c.ok===true);$('#cNo').classList.toggle('on',c.ok===false);
+    const nm=$('#cName');if(document.activeElement!==nm)nm.value=c.name||'';
+    const hv=sounds.has(vid(selCard));$('#cPlayV').disabled=!hv;$('#cVDel').disabled=!hv;
+  }
+  renderCardRec();renderOpts();renderStat();
+}
+async function shrink(file){
+  const url=URL.createObjectURL(file);
+  try{
+    const img=await new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=rej;i.src=url});
+    const k=Math.min(1,900/Math.max(img.naturalWidth,img.naturalHeight)),w=Math.max(1,Math.round(img.naturalWidth*k)),h=Math.max(1,Math.round(img.naturalHeight*k));
+    const cn=document.createElement('canvas');cn.width=w;cn.height=h;const x=cn.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,w,h);x.drawImage(img,0,0,w,h);
+    const blob=await new Promise(r=>cn.toBlob(r,'image/jpeg',.85));if(!blob)throw 0;
+    return await blob.arrayBuffer();
+  }finally{URL.revokeObjectURL(url)}
+}
+$('#cFiles').onchange=async e=>{
+  const fs=[...(e.target.files||[])];e.target.value='';if(!fs.length)return;
+  let n=0,bad=0;
+  for(const f of fs){
+    if(cards.size>=40){toast('O baralho chegou a 40 cartões.',3500);break}
+    try{const ab=await shrink(f),id='card'+(Math.max(0,...[...cards.keys()].map(cnum))+1),c={ab,type:'image/jpeg',ok:null,name:'',card:1};
+      cards.set(id,c);dropUrl(id);await dbPut(id,c);selCard=id;n++}catch(err){bad++}
+  }
+  refreshPanel();
+  toast(n+' foto(s) adicionada(s)'+(bad?'; '+bad+' não deu para ler':'')+'. Marque cada uma como Pode ou Não pode.',5000);
+};
+const mark=async v=>{const c=cards.get(selCard);if(!c)return;c.ok=v;await dbPut(selCard,c);refreshPanel()};
+$('#cYes').onclick=()=>mark(true);$('#cNo').onclick=()=>mark(false);
+$('#cName').oninput=e=>{const c=cards.get(selCard);if(!c)return;c.name=e.target.value.slice(0,80);const id=selCard;clearTimeout(nameT);nameT=setTimeout(()=>dbPut(id,c),500)};
+$('#cRec').onclick=()=>{if(!selCard)return;const t=vid(selCard);if(rec.active&&rec.target===t){stopRec();return}startRec(t)};
+$('#cPlayV').onclick=()=>{if(selCard&&sounds.has(vid(selCard)))play(vid(selCard))};
+$('#cVDel').onclick=async()=>{if(selCard&&sounds.has(vid(selCard)))await delSound(vid(selCard))};
+$('#cDel').onclick=async()=>{
+  const b=$('#cDel');if(!selCard)return;
+  if(delCardArm!==selCard){delCardArm=selCard;b.textContent='Toque de novo para apagar o cartão';setTimeout(()=>{if(delCardArm===selCard){delCardArm=null;b.textContent='🗑 Apagar cartão'}},3000);return}
+  delCardArm=null;b.textContent='🗑 Apagar cartão';await removeCard(selCard);
+};
+$('#gPlay').onclick=()=>{setMode(false);enterGame()};
+$('#gno').innerHTML=PHONE_SVG+'<span class="glab">não pode</span>';
+$('#gyes').innerHTML=PHONE_SVG+'<span class="glab">pode</span>';
+
+/* o jogo em si */
+const G={on:false,over:false,order:[],i:0,id:null,locked:false,missed:false,first:0,n:0,last:null,timers:[]};
+function gt(f,ms){const t=setTimeout(()=>{G.timers=G.timers.filter(x=>x!==t);f()},ms);G.timers.push(t)}
+function gclear(){G.timers.forEach(clearTimeout);G.timers=[]}
+function chime(fs){
+  if(!fastMode)return;const c=actx();if(!c||c.state!=='running')return;const t=c.currentTime;
+  fs.forEach((f,k)=>{const o=c.createOscillator(),g=c.createGain(),a=t+k*.13;o.type='sine';o.frequency.value=f;
+    g.gain.setValueAtTime(0,a);g.gain.linearRampToValueAtTime(.3,a+.012);g.gain.exponentialRampToValueAtTime(.001,a+.35);
+    o.connect(g);g.connect(master);o.start(a);o.stop(a+.4)});
+}
+function gkeys(h){
+  const y=$('#gyes'),n=$('#gno');[y,n].forEach(k=>k.classList.remove('gdim','gpulse'));
+  if(h==='yes'){y.classList.add('gpulse');n.classList.add('gdim')}else if(h==='no'){n.classList.add('gpulse');y.classList.add('gdim')}
+}
+function startRound(){
+  const pl=playable().map(([id])=>id);
+  for(let k=pl.length-1;k>0;k--){const j=Math.floor(Math.random()*(k+1));[pl[k],pl[j]]=[pl[j],pl[k]]}
+  if(pl.length>1&&pl[0]===G.last)[pl[0],pl[1]]=[pl[1],pl[0]];
+  G.order=pl.slice(0,10);G.n=G.order.length;G.i=0;G.first=0;G.over=false;
+  $('#gcard').classList.remove('end');showCard();
+}
+function showCard(){
+  gclear();G.locked=false;G.missed=false;
+  const id=G.order[G.i],c=cards.get(id);
+  if(!c){G.i++;G.i>=G.order.length?endRound():showCard();return}
+  G.id=id;const gc=$('#gcard');gc.classList.remove('ok','hint');$('#gbadge').textContent='';
+  $('#gimg').src=imgUrl(id);gkeys(null);say('🙂',0);
+  if(gopt.voice&&sounds.has(vid(id)))gt(()=>play(vid(id)),350);
+}
+function enterGame(){
+  if(rec.active||rec.starting)return;
+  if(!playable().length){toast('Adicione cartões e marque Pode ou Não pode no modo configuração.',4000);return}
+  stopAll();gclear();G.on=true;$('#toast').classList.remove('show');document.body.classList.add('ingame');startRound();
+}
+function exitGame(){
+  if(!G.on)return;gclear();G.on=false;G.over=false;stopAll();
+  document.body.classList.remove('ingame');$('#gcard').classList.remove('end','ok','hint');gkeys(null);say(GREET);
+}
+function gameAnswer(yes){
+  if(!G.on||G.locked||G.over)return;
+  const c=cards.get(G.id);if(!c)return;
+  if(yes===c.ok){
+    G.locked=true;if(!G.missed)G.first++;
+    $('#gcard').classList.remove('hint');$('#gcard').classList.add('ok');gkeys(null);
+    say(G.missed?'👍':'🎉',1600);
+    if(gopt.snd)chime([523,659,784]);
+    if(gopt.anim){setTalking(true);gt(()=>setTalking(false),1200)}
+    gt(()=>{G.i++;G.i>=G.order.length?endRound():showCard()},1700);
+  }else{   // sem som de erro: mostra a resposta com calma e deixa tentar de novo
+    G.missed=true;$('#gcard').classList.add('hint');$('#gbadge').textContent=c.ok?'✅':'❌';
+    gkeys(c.ok?'yes':'no');say('🤔',1800);
+    if(gopt.voice&&sounds.has(vid(G.id)))gt(()=>play(vid(G.id)),400);
+  }
+}
+function gameCard(){
+  if(!G.on)return;
+  if(G.over){startRound();return}
+  if(G.id&&sounds.has(vid(G.id)))play(vid(G.id));
+}
+function endRound(){
+  gclear();G.last=G.order[G.order.length-1];G.over=true;G.locked=false;
+  lsSet('tel-gstat'+NS,JSON.stringify({t:Date.now(),first:G.first,n:G.n}));renderStat();
+  $('#gcard').classList.remove('ok','hint');$('#gcard').classList.add('end');$('#gbadge').textContent='';gkeys(null);say('🌟',0);
+  if(gopt.snd)chime([523,659,784,1047]);
+  if(gopt.anim){setTalking(true);gt(()=>setTalking(false),1800)}
+}
+
 /* ============ início ============ */
 (async function init(){
   $('#bubble').textContent=GREET;
   layout();renderVol();noteStorage();
-  for(const [id,v] of await dbLoad()){if(v&&v.ab&&(NAMES[id]||id==='kid'||id==='inbox')){sounds.set(id,v)}}
+  for(const [id,v] of await dbLoad()){if(!(v&&v.ab))continue;
+    if(NAMES[id]||id==='kid'||id==='inbox'||/^cv\d+$/.test(id))sounds.set(id,v);
+    else if(/^card\d+$/.test(id)&&v.card)cards.set(id,v)}
   noteStorage();refreshPanel();preload();renderUnread();netTick();
 })();
 </script>
