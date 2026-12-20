@@ -186,6 +186,8 @@ details summary{cursor:pointer;font-size:13px;color:#6a5b80}
       <label class="pb sm" style="text-align:center">⬆ Restaurar backup<input type="file" id="bRestore" accept="application/json,.json" hidden></label>
       <button class="pb sm del" id="kidDel">Apagar gravação da criança</button>
     </div>
+    <div class="row" style="margin-top:8px"><button class="pb sm" id="modeBtn"></button></div>
+    <div class="st" id="modeNote" style="margin-top:4px"></div>
     <div class="st" id="storeNote" style="margin-top:6px"></div>
   </details>
   <button class="pb ok" id="exitCfg">✅ Pronto, voltar ao modo criança</button>
@@ -254,12 +256,54 @@ function noteStorage(){$('#storeNote').textContent=idbOK?'Os sons ficam salvos n
 
 /* ============ áudio (tudo por <audio>: toca mesmo com a chave de silencioso do iPhone) ============ */
 let level=4,cur=null,talkTok=0;
+let ctx=null,master=null,voice=null,fastMode=true;const bufs=new Map(),beepBufs=new Map();
+try{fastMode=localStorage.getItem('tel-modo')!=='compat'}catch(e){}
 const GAIN=[.1,.28,.5,.75,1];
 try{const l=+localStorage.getItem('tel-vol');if(l>=1&&l<=5)level=l}catch(e){}
 function session(t){try{if(navigator.audioSession&&navigator.audioSession.type!==t)navigator.audioSession.type=t}catch(e){}}
-function audio(){session(rec.active||rec.starting?'auto':'playback')}
+function audio(){session(rec.active||rec.starting?'auto':'playback');if(fastMode)wake()}
+/* ---- modo rápido: Web Audio (começa na hora, vários toques seguidos) ---- */
+function actx(){
+  if(!ctx){const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return null;
+    try{ctx=new AC({latencyHint:'interactive'})}catch(e){ctx=new AC()}
+    master=ctx.createGain();master.gain.value=GAIN[level-1];master.connect(ctx.destination)}
+  return ctx;
+}
+function wake(){const c=actx();if(c&&c.state!=='running'){try{const p=c.resume();if(p&&p.catch)p.catch(()=>{})}catch(e){}}}
+['touchend','pointerup','click','keydown'].forEach(ev=>addEventListener(ev,()=>{if(fastMode)wake()},{capture:true}));
+async function decodeFor(id){
+  const sd=sounds.get(id),c=actx();if(!sd||!c)return;
+  try{
+    const b=await new Promise((res,rej)=>{const p=c.decodeAudioData(sd.ab.slice(0),res,rej);if(p&&p.catch)p.catch(rej)});
+    if(sounds.get(id)===sd)bufs.set(id,b);
+  }catch(e){/* sem decodificação: toca pelo <audio> */}
+}
+function beepBuf(id,low){
+  const k=id+(low?'L':''),c=actx();if(!c)return null;
+  let b=beepBufs.get(k);if(b)return b;
+  const i=Math.max(0,ORDER.indexOf(id)),semis=SCALE[i%SCALE.length]+12*(Math.floor(i/SCALE.length)%2);
+  const f=low?196:261.63*Math.pow(2,semis/12),sr=c.sampleRate,n=Math.floor(sr*.3);
+  b=c.createBuffer(1,n,sr);const d=b.getChannelData(0);let ph=0;
+  for(let j=0;j<n;j++){const t=j/sr,fr=low?f*(1-.4*t/.3):f;ph+=fr/sr;
+    d[j]=(2*Math.abs(2*(ph-Math.floor(ph+.5)))-1)*Math.min(1,t/.01)*Math.exp(-t*9)*.7}
+  beepBufs.set(k,b);return b;
+}
+function stopVoice(){
+  if(!voice)return;const v=voice;voice=null;
+  try{const t=ctx.currentTime;v.g.gain.cancelScheduledValues(t);v.g.gain.setValueAtTime(v.g.gain.value,t);v.g.gain.linearRampToValueAtTime(0,t+.02);v.src.stop(t+.03)}catch(e){}
+}
+function playFast(id){
+  const c=actx();if(!c||c.state!=='running')return false;
+  const buf=sounds.has(id)?bufs.get(id):beepBuf(id,id==='playrec');
+  if(!buf)return false;
+  stopAll();
+  const g=c.createGain(),src=c.createBufferSource();src.buffer=buf;src.connect(g);g.connect(master);
+  voice={src,g};
+  src.onended=()=>{if(voice&&voice.src===src){voice=null;setTalking(false)}try{g.disconnect()}catch(e){}};
+  src.start();setTalking(true);return true;
+}
 function setTalking(on){talkTok++;$('#screen').classList.toggle('talking',on)}
-function stopAll(){if(cur){try{cur.pause()}catch(e){}cur=null}setTalking(false)}
+function stopAll(){stopVoice();if(cur){try{cur.pause()}catch(e){}cur=null}setTalking(false)}
 const els=new Map(),beeps=new Map();
 function dropEl(id){const el=els.get(id);if(el){try{el.pause()}catch(e){}URL.revokeObjectURL(el.dataset.url);els.delete(id)}}
 function getEl(id){
@@ -302,6 +346,7 @@ function playEl(el,id){
 }
 function play(id){
   audio();
+  if(fastMode&&playFast(id))return true;
   const el=getEl(id);
   if(el){playEl(el,id);return true}
   playEl(beepEl(id,id==='playrec'),id);return false;
@@ -316,16 +361,16 @@ function unlockAll(){
   });
 }
 ['pointerup','touchend','click'].forEach(ev=>addEventListener(ev,unlockAll,{capture:true}));
-function preload(){ORDER.forEach(id=>beepEl(id,false));beepEl('playrec',true);sounds.forEach((_,id)=>getEl(id))}
-function setLevel(n){level=n;try{localStorage.setItem('tel-vol',n)}catch(e){}renderVol()}
+function preload(){ORDER.forEach(id=>{beepEl(id,false);beepBuf(id,false)});beepEl('playrec',true);beepBuf('playrec',true);sounds.forEach((_,id)=>{getEl(id);decodeFor(id)})}
+function setLevel(n){level=n;if(master)master.gain.value=GAIN[n-1];try{localStorage.setItem('tel-vol',n)}catch(e){}renderVol()}
 function renderVol(){document.querySelectorAll('.seg').forEach(s=>s.classList.toggle('on',+s.dataset.lv<=level))}
 
 async function setSound(id,ab,type,ms){
-  sounds.set(id,{ab,type,ms:ms||0});dropEl(id);getEl(id);refreshPanel();
+  sounds.set(id,{ab,type,ms:ms||0});bufs.delete(id);dropEl(id);getEl(id);refreshPanel();
   try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
-  await dbPut(id,{ab,type,ms:ms||0});
+  await dbPut(id,{ab,type,ms:ms||0});decodeFor(id);
 }
-async function delSound(id){sounds.delete(id);dropEl(id);refreshPanel();await dbDel(id)}
+async function delSound(id){sounds.delete(id);bufs.delete(id);dropEl(id);refreshPanel();await dbDel(id)}
 
 /* ============ gravação ============ */
 const rec={active:false,starting:false,mr:null,target:null,t0:0,ms:0,chunks:[],timer:null,tick:null};
@@ -447,6 +492,12 @@ function setMode(cfg){
   layout();refreshPanel();say('Hello!');
 }
 $('#exitCfg').onclick=()=>setMode(false);
+function renderMode(){
+  $('#modeBtn').textContent=fastMode?'⚡ Som rápido: ligado':'🐢 Som rápido: desligado (compatível)';
+  $('#modeNote').textContent=fastMode?'Resposta imediata. Se algum som sumir (por exemplo com a chave de silencioso do iPhone), desligue.':'Usa o player comum: toca mesmo no silencioso, mas pode demorar mais ao trocar de tecla.';
+}
+$('#modeBtn').onclick=()=>{fastMode=!fastMode;stopAll();try{localStorage.setItem('tel-modo',fastMode?'fast':'compat')}catch(e){}renderMode();if(fastMode)wake()};
+renderMode();
 
 /* painel */
 $('#pRec').onclick=()=>{
