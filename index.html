@@ -123,6 +123,9 @@ body.cfg #panel{display:flex}
 .pb.del{background:#ffe3e1;color:#a3231b}
 .pb.ok{background:#22a45d;color:#fff;font-size:16px;padding:13px}
 .pb.sm{font-size:13px;padding:9px 8px;font-weight:500}
+#trim{display:flex;flex-direction:column;gap:6px}
+#trim[hidden]{display:none}
+#wave{display:block;width:100%;height:90px;border-radius:10px;background:#f4effa;touch-action:none;cursor:ew-resize}
 details summary{cursor:pointer;font-size:13px;color:#6a5b80}
 #toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 14px);transform:translateX(-50%);max-width:min(92vw,460px);background:#2b2140;color:#fff;border-radius:14px;padding:10px 14px;
   font:500 14px/1.35 system-ui,sans-serif;z-index:10;opacity:0;pointer-events:none;transition:opacity .2s;text-align:center}
@@ -175,6 +178,14 @@ details summary{cursor:pointer;font-size:13px;color:#6a5b80}
     <button class="pb rec" id="pRec" disabled>🎤 Gravar</button>
     <button class="pb" id="pPlay" disabled>▶ Ouvir</button>
     <button class="pb del" id="pDel" disabled>🗑 Apagar</button>
+  </div>
+  <div id="trim" hidden>
+    <canvas id="wave" aria-label="Onda do áudio: arraste o início e o fim para cortar"></canvas>
+    <div class="st" id="trimInfo"></div>
+    <div class="row">
+      <button class="pb sm" id="trimAuto">✨ Achar a fala</button>
+      <button class="pb sm" id="trimReset">↺ Sem corte</button>
+    </div>
   </div>
   <div class="row">
     <label class="pb sm" style="text-align:center">📁 Usar arquivo de áudio<input type="file" id="pFile" accept="audio/*" hidden></label>
@@ -233,8 +244,9 @@ function layout(){
   const side=iw>=900||iw>ih*1.1;let W;
   if(!cfg){W=Math.min(iw-pad,(ih-pad)/1.85);panel.style.width=panel.style.height=panel.style.maxHeight=''}
   else if(side){const pw=Math.min(380,iw*.4);W=Math.min(iw-pw-3*pad,(ih-2*pad)/1.85);panel.style.width=pw+'px';panel.style.height='auto';panel.style.maxHeight=(ih-2*pad)+'px'}
-  else{const ph=Math.round(Math.min(ih*.42,300));W=Math.min(iw-pad,(ih-ph-3*pad-14)/1.85);panel.style.width=Math.min(iw-pad,520)+'px';panel.style.height=ph+'px';panel.style.maxHeight=''}
+  else{const ph=Math.round(Math.min(ih*.5,360));W=Math.min(iw-pad,(ih-ph-3*pad-14)/1.85);panel.style.width=Math.min(iw-pad,520)+'px';panel.style.height=ph+'px';panel.style.maxHeight=''}
   root.style.setProperty('--u',(Math.max(140,W)/104)+'px');
+  drawTrim();
 }
 addEventListener('resize',layout);
 
@@ -256,7 +268,7 @@ function noteStorage(){$('#storeNote').textContent=idbOK?'Os sons ficam salvos n
 
 /* ============ áudio (tudo por <audio>: toca mesmo com a chave de silencioso do iPhone) ============ */
 let level=4,cur=null,talkTok=0;
-let ctx=null,master=null,voice=null,fastMode=true;const bufs=new Map(),beepBufs=new Map();
+let ctx=null,master=null,voice=null,fastMode=true,curTimer=null;const bufs=new Map(),beepBufs=new Map();
 try{fastMode=localStorage.getItem('tel-modo')!=='compat'}catch(e){}
 const GAIN=[.1,.28,.5,.75,1];
 try{const l=+localStorage.getItem('tel-vol');if(l>=1&&l<=5)level=l}catch(e){}
@@ -275,7 +287,7 @@ async function decodeFor(id){
   const sd=sounds.get(id),c=actx();if(!sd||!c)return;
   try{
     const b=await new Promise((res,rej)=>{const p=c.decodeAudioData(sd.ab.slice(0),res,rej);if(p&&p.catch)p.catch(rej)});
-    if(sounds.get(id)===sd)bufs.set(id,b);
+    if(sounds.get(id)===sd){bufs.set(id,b);if(sel===id)drawTrim()}
   }catch(e){/* sem decodificação: toca pelo <audio> */}
 }
 function beepBuf(id,low){
@@ -300,10 +312,15 @@ function playFast(id){
   const g=c.createGain(),src=c.createBufferSource();src.buffer=buf;src.connect(g);g.connect(master);
   voice={src,g};
   src.onended=()=>{if(voice&&voice.src===src){voice=null;setTalking(false)}try{g.disconnect()}catch(e){}};
-  src.start();setTalking(true);return true;
+  let off=0,len=buf.duration;
+  if(sounds.has(id)){const t=trimOf(id);if(t){off=t[0];len=Math.max(.05,t[1]-t[0])}}
+  const now=c.currentTime;
+  g.gain.setValueAtTime(0,now);g.gain.linearRampToValueAtTime(1,now+.004);
+  if(len>.06){g.gain.setValueAtTime(1,now+len-.02);g.gain.linearRampToValueAtTime(0,now+len)}
+  src.start(0,off,len);setTalking(true);return true;
 }
 function setTalking(on){talkTok++;$('#screen').classList.toggle('talking',on)}
-function stopAll(){stopVoice();if(cur){try{cur.pause()}catch(e){}cur=null}setTalking(false)}
+function stopAll(){clearTimeout(curTimer);stopVoice();if(cur){try{cur.pause()}catch(e){}cur=null}setTalking(false)}
 const els=new Map(),beeps=new Map();
 function dropEl(id){const el=els.get(id);if(el){try{el.pause()}catch(e){}URL.revokeObjectURL(el.dataset.url);els.delete(id)}}
 function getEl(id){
@@ -335,12 +352,13 @@ function beepEl(id,low){
   return el;
 }
 let retry=null;  // id cujo som o Safari recusou no toque (precisa de um clique)
-function playEl(el,id){
+function playEl(el,id,off,len){
   stopAll();
-  try{el.currentTime=0}catch(e){}
+  try{el.currentTime=off||0}catch(e){}
   el.volume=GAIN[level-1];
   el.onended=()=>{if(cur===el){cur=null;setTalking(false)}};
   cur=el;setTalking(true);
+  if(len)curTimer=setTimeout(()=>{if(cur===el){try{el.pause()}catch(e){}cur=null;setTalking(false)}},len*1000+20);
   const p=el.play();
   if(p&&p.catch)p.catch(err=>{if(cur===el){cur=null;setTalking(false)}if(err&&err.name==='NotAllowedError')retry=id});
 }
@@ -348,7 +366,7 @@ function play(id){
   audio();
   if(fastMode&&playFast(id))return true;
   const el=getEl(id);
-  if(el){playEl(el,id);return true}
+  if(el){const t=sounds.has(id)?trimOf(id):null;playEl(el,id,t?t[0]:0,t?t[1]-t[0]:0);return true}
   playEl(beepEl(id,id==='playrec'),id);return false;
 }
 let unlocked=false;
@@ -365,10 +383,11 @@ function preload(){ORDER.forEach(id=>{beepEl(id,false);beepBuf(id,false)});beepE
 function setLevel(n){level=n;if(master)master.gain.value=GAIN[n-1];try{localStorage.setItem('tel-vol',n)}catch(e){}renderVol()}
 function renderVol(){document.querySelectorAll('.seg').forEach(s=>s.classList.toggle('on',+s.dataset.lv<=level))}
 
-async function setSound(id,ab,type,ms){
-  sounds.set(id,{ab,type,ms:ms||0});bufs.delete(id);dropEl(id);getEl(id);refreshPanel();
+async function setSound(id,ab,type,ms,t0,t1){
+  const ent={ab,type,ms:ms||0};if(t1>t0){ent.t0=t0;ent.t1=t1}
+  sounds.set(id,ent);bufs.delete(id);dropEl(id);getEl(id);refreshPanel();
   try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
-  await dbPut(id,{ab,type,ms:ms||0});decodeFor(id);
+  await dbPut(id,ent);decodeFor(id);
 }
 async function delSound(id){sounds.delete(id);bufs.delete(id);dropEl(id);refreshPanel();await dbDel(id)}
 
@@ -448,7 +467,7 @@ function refreshPanel(){
   $('#pDel').disabled=!sel||!sounds.has(sel);
   $('#pDel').textContent='🗑 Apagar';delArm=null;
   $('#kidDel').disabled=!sounds.has('kid');
-  renderRec();
+  renderRec();drawTrim();
 }
 
 function pressKey(id,el){
@@ -528,7 +547,7 @@ function b64(ab){let s='';const u=new Uint8Array(ab);for(let i=0;i<u.length;i+=0
 function unb64(s){const bin=atob(s),u=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);return u.buffer}
 $('#bBackup').onclick=()=>{
   const out={app:'telefone-divertido',v:1,sounds:{}};
-  sounds.forEach((v,id)=>{if(id!=='kid')out.sounds[id]={type:v.type,data:b64(v.ab)}});
+  sounds.forEach((v,id)=>{if(id!=='kid')out.sounds[id]={type:v.type,data:b64(v.ab),ms:v.ms,t0:v.t0,t1:v.t1}});
   if(!Object.keys(out.sounds).length){toast('Ainda não há sons gravados para guardar.');return}
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(out)],{type:'application/json'}));
   a.download='telefone-divertido-backup.json';document.body.appendChild(a);a.click();a.remove();toast('Backup salvo.',2500);
@@ -537,12 +556,83 @@ $('#bRestore').onchange=async e=>{
   const f=e.target.files&&e.target.files[0];e.target.value='';if(!f)return;
   try{
     const j=JSON.parse(await f.text());if(j.app!=='telefone-divertido')throw 0;
-    let n=0;for(const [id,v] of Object.entries(j.sounds||{})){if(!NAMES[id])continue;await setSound(id,unb64(v.data),v.type);n++}
+    let n=0;for(const [id,v] of Object.entries(j.sounds||{})){if(!NAMES[id])continue;await setSound(id,unb64(v.data),v.type,v.ms,v.t0,v.t1);n++}
     toast(n+' som(ns) restaurado(s).',3000);
   }catch(err){toast('Esse arquivo não parece um backup deste telefone.',5000)}
 };
 
 addEventListener('visibilitychange',()=>{if(document.hidden){stopRec();stopAll()}});
+
+/* ============ corte do áudio ============ */
+const cv=$('#wave'),peaksCache=new Map();
+const fmt=t=>t.toFixed(2).replace('.',',')+' s';
+function trimOf(id){
+  const sd=sounds.get(id),b=bufs.get(id);if(!sd||!b)return null;
+  const a=Math.max(0,+sd.t0||0);let z=+sd.t1;if(!(z>a))z=b.duration;
+  z=Math.min(b.duration,z);
+  return (a>0.001||z<b.duration-0.001)?[a,z]:null;
+}
+function range(id){const t=trimOf(id),b=bufs.get(id);return t||[0,b.duration]}
+function peaksOf(id){
+  const b=bufs.get(id);if(!b)return null;
+  const c=peaksCache.get(id);if(c&&c.b===b)return c.v;
+  const d=b.getChannelData(0),N=240,step=Math.max(1,Math.floor(d.length/N)),v=new Float32Array(N);let mx=1e-6;
+  for(let i=0;i<N;i++){let m=0;const e=Math.min(d.length,(i+1)*step);for(let j=i*step;j<e;j++){const a=Math.abs(d[j]);if(a>m)m=a}v[i]=m;if(m>mx)mx=m}
+  for(let i=0;i<N;i++)v[i]/=mx;
+  peaksCache.set(id,{b,v});return v;
+}
+function drawTrim(){
+  const box=$('#trim'),show=cfgOn()&&sel&&sounds.has(sel);
+  box.hidden=!show;if(!show)return;
+  const b=bufs.get(sel),info=$('#trimInfo');
+  if(!b){cv.style.display='none';$('#trimAuto').disabled=$('#trimReset').disabled=true;
+    info.textContent=sounds.has(sel)&&idleDecode?'Não consegui mostrar a onda deste áudio neste navegador, então o corte não está disponível.':'Carregando a onda do áudio…';return}
+  cv.style.display='block';$('#trimAuto').disabled=$('#trimReset').disabled=false;
+  const W=cv.clientWidth,H=cv.clientHeight,dpr=window.devicePixelRatio||1;if(!W)return;
+  if(cv.width!==Math.round(W*dpr)||cv.height!==Math.round(H*dpr)){cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr)}
+  const g=cv.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,W,H);
+  const [a,z]=range(sel),xa=a/b.duration*W,xz=z/b.duration*W,p=peaksOf(sel),bw=W/p.length,mid=H/2;
+  for(let i=0;i<p.length;i++){const x=i*bw,h=Math.max(2,p[i]*(H-18));
+    g.fillStyle=(x+bw/2>=xa&&x+bw/2<=xz)?'#7a55b3':'#d3c9e2';g.fillRect(x+.5,mid-h/2,Math.max(1,bw-1),h)}
+  g.fillStyle='rgba(255,255,255,.55)';g.fillRect(0,0,xa,H);g.fillRect(xz,0,W-xz,H);
+  for(const x of [xa,xz]){g.fillStyle='#ff8a00';g.fillRect(x-1.5,0,3,H);
+    g.beginPath();g.roundRect?g.roundRect(x-8,mid-16,16,32,6):g.rect(x-8,mid-16,16,32);g.fill();
+    g.fillStyle='#fff';g.fillRect(x-3,mid-8,1.6,16);g.fillRect(x+1.4,mid-8,1.6,16)}
+  info.textContent='Início '+fmt(a)+' · Fim '+fmt(z)+' · Toca '+fmt(z-a)+' (de '+fmt(b.duration)+')';
+}
+let idleDecode=false;setTimeout(()=>{idleDecode=true;drawTrim()},2500);
+let drag=null;
+function dragMove(e){
+  const b=bufs.get(sel);if(!drag||!b)return;
+  const r=cv.getBoundingClientRect(),t=Math.min(b.duration,Math.max(0,(e.clientX-r.left)/r.width*b.duration));
+  let [a,z]=range(sel);
+  if(drag==='a')a=Math.min(t,z-.08);else z=Math.max(t,a+.08);
+  const sd=sounds.get(sel);sd.t0=a;sd.t1=z;drawTrim();
+}
+cv.addEventListener('pointerdown',e=>{
+  const b=bufs.get(sel);if(!b)return;
+  const r=cv.getBoundingClientRect(),x=e.clientX-r.left,[a,z]=range(sel),xa=a/b.duration*r.width,xz=z/b.duration*r.width;
+  const da=Math.abs(x-xa),dz=Math.abs(x-xz);if(Math.min(da,dz)>40)return;
+  drag=da<=dz?'a':'z';try{cv.setPointerCapture(e.pointerId)}catch(_){}e.preventDefault();stopAll();dragMove(e);
+});
+cv.addEventListener('pointermove',dragMove);
+async function endDrag(){
+  if(!drag)return;drag=null;const sd=sounds.get(sel);if(!sd)return;
+  await dbPut(sel,sd);refreshPanel();play(sel);   // ouve o resultado ao soltar
+}
+cv.addEventListener('pointerup',endDrag);cv.addEventListener('pointercancel',endDrag);
+$('#trimReset').onclick=async()=>{const sd=sounds.get(sel);if(!sd)return;delete sd.t0;delete sd.t1;await dbPut(sel,sd);drawTrim();refreshPanel();play(sel)};
+$('#trimAuto').onclick=async()=>{
+  const b=bufs.get(sel),sd=sounds.get(sel);if(!b||!sd)return;
+  const d=b.getChannelData(0),fr=Math.max(1,Math.floor(b.sampleRate*.01)),n=Math.floor(d.length/fr),rms=new Float32Array(n);let mx=0;
+  for(let i=0;i<n;i++){let e=0;for(let j=i*fr;j<(i+1)*fr;j++)e+=d[j]*d[j];rms[i]=Math.sqrt(e/fr);if(rms[i]>mx)mx=rms[i]}
+  const thr=Math.max(mx*.12,.004);let i0=0,i1=n-1;
+  while(i0<n&&rms[i0]<thr)i0++;while(i1>i0&&rms[i1]<thr)i1--;
+  if(i0>=n){toast('Não achei fala neste áudio.',3000);return}
+  sd.t0=Math.max(0,i0*.01-.08);sd.t1=Math.min(b.duration,(i1+1)*.01+.15);
+  if(sd.t0<.02&&sd.t1>b.duration-.02){delete sd.t0;delete sd.t1}
+  await dbPut(sel,sd);drawTrim();refreshPanel();play(sel);
+};
 
 /* ============ início ============ */
 (async function init(){
