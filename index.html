@@ -123,6 +123,9 @@ body.cfg #panel{display:flex}
 .pb.del{background:#ffe3e1;color:#a3231b}
 .pb.ok{background:#22a45d;color:#fff;font-size:16px;padding:13px}
 .pb.sm{font-size:13px;padding:9px 8px;font-weight:500}
+#panel .pb.on{background:#7a55b3;color:#fff}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chips .pb{flex:1 1 auto;min-width:0;padding:8px 10px;font-size:13px}
 #trim{display:flex;flex-direction:column;gap:6px}
 #trim[hidden]{display:none}
 #wave{display:block;width:100%;height:90px;border-radius:10px;background:#f4effa;touch-action:none;cursor:ew-resize}
@@ -182,6 +185,8 @@ details summary{cursor:pointer;font-size:13px;color:#6a5b80}
   <div id="trim" hidden>
     <canvas id="wave" aria-label="Onda do áudio: arraste o início e o fim para cortar"></canvas>
     <div class="st" id="trimInfo"></div>
+    <div class="st" style="margin-top:2px"><b>Voz desta tecla</b></div>
+    <div class="chips" id="fxRow"></div>
     <div class="row">
       <button class="pb sm" id="trimAuto">✨ Achar a fala</button>
       <button class="pb sm" id="trimReset">↺ Sem corte</button>
@@ -197,7 +202,9 @@ details summary{cursor:pointer;font-size:13px;color:#6a5b80}
       <label class="pb sm" style="text-align:center">⬆ Restaurar backup<input type="file" id="bRestore" accept="application/json,.json" hidden></label>
       <button class="pb sm del" id="kidDel">Apagar gravação da criança</button>
     </div>
-    <div class="row" style="margin-top:8px"><button class="pb sm" id="modeBtn"></button></div>
+    <div class="st" style="margin-top:10px"><b>Voz da gravação da criança</b></div>
+    <div class="chips" id="kidFxRow" style="margin-top:4px"></div>
+    <div class="row" style="margin-top:10px"><button class="pb sm" id="modeBtn"></button></div>
     <div class="st" id="modeNote" style="margin-top:4px"></div>
     <div class="st" id="storeNote" style="margin-top:6px"></div>
   </details>
@@ -300,23 +307,44 @@ function beepBuf(id,low){
     d[j]=(2*Math.abs(2*(ph-Math.floor(ph+.5)))-1)*Math.min(1,t/.01)*Math.exp(-t*9)*.7}
   beepBufs.set(k,b);return b;
 }
+const FX={
+  none:{name:'Normal'},
+  fina:{name:'🐭 Fininha',rate:1.55},
+  dog:{name:'🐶 Cachorrinho',rate:1.3,vib:{f:7,d:45},bright:7},
+  robot:{name:'🤖 Robô',rate:.93,ring:55},
+  deep:{name:'👹 Grave',rate:.72}
+};
+let kidFx='none';try{const k=localStorage.getItem('tel-fx-kid');if(FX[k])kidFx=k}catch(e){}
+function fxOf(id){const f=id==='kid'?kidFx:(sounds.get(id)&&sounds.get(id).fx);return FX[f]?f:'none'}
 function stopVoice(){
   if(!voice)return;const v=voice;voice=null;
-  try{const t=ctx.currentTime;v.g.gain.cancelScheduledValues(t);v.g.gain.setValueAtTime(v.g.gain.value,t);v.g.gain.linearRampToValueAtTime(0,t+.02);v.src.stop(t+.03)}catch(e){}
+  try{const t=ctx.currentTime;v.g.gain.cancelScheduledValues(t);v.g.gain.setValueAtTime(v.g.gain.value,t);v.g.gain.linearRampToValueAtTime(0,t+.02);v.src.stop(t+.03);v.stops.forEach(n=>{try{n.stop(t+.03)}catch(e){}})}catch(e){}
 }
 function playFast(id){
   const c=actx();if(!c||c.state!=='running')return false;
-  const buf=sounds.has(id)?bufs.get(id):beepBuf(id,id==='playrec');
+  const rec_=sounds.has(id),buf=rec_?bufs.get(id):beepBuf(id,id==='playrec');
   if(!buf)return false;
   stopAll();
-  const g=c.createGain(),src=c.createBufferSource();src.buffer=buf;src.connect(g);g.connect(master);
-  voice={src,g};
-  src.onended=()=>{if(voice&&voice.src===src){voice=null;setTalking(false)}try{g.disconnect()}catch(e){}};
+  const fx=FX[rec_?fxOf(id):'none'],rate=fx.rate||1,stops=[];
+  const g=c.createGain(),src=c.createBufferSource(),now=c.currentTime;
+  src.buffer=buf;src.playbackRate.value=rate;g.connect(master);
+  let node=src;
+  if(fx.vib&&src.detune){const lfo=c.createOscillator(),dp=c.createGain();lfo.frequency.value=fx.vib.f;dp.gain.value=fx.vib.d;lfo.connect(dp);dp.connect(src.detune);lfo.start(now);stops.push(lfo)}
+  if(fx.bright){const bq=c.createBiquadFilter();bq.type='peaking';bq.frequency.value=2800;bq.Q.value=.9;bq.gain.value=fx.bright;node.connect(bq);node=bq}
+  if(fx.ring){   // modulação em anel + eco curtinho metálico
+    const rm=c.createGain(),osc=c.createOscillator(),dly=c.createDelay(.05),fb=c.createGain(),mix=c.createGain();
+    rm.gain.value=0;osc.frequency.value=fx.ring;osc.connect(rm.gain);osc.start(now);stops.push(osc);
+    dly.delayTime.value=.009;fb.gain.value=.5;mix.gain.value=1.7;
+    node.connect(rm);rm.connect(dly);dly.connect(fb);fb.connect(dly);rm.connect(mix);dly.connect(mix);node=mix;
+  }
+  node.connect(g);
+  voice={src,g,stops};
+  src.onended=()=>{if(voice&&voice.src===src){voice=null;setTalking(false)}stops.forEach(n=>{try{n.stop()}catch(e){}});try{g.disconnect()}catch(e){}};
   let off=0,len=buf.duration;
-  if(sounds.has(id)){const t=trimOf(id);if(t){off=t[0];len=Math.max(.05,t[1]-t[0])}}
-  const now=c.currentTime;
+  if(rec_){const t=trimOf(id);if(t){off=t[0];len=Math.max(.05,t[1]-t[0])}}
+  const real=len/rate;
   g.gain.setValueAtTime(0,now);g.gain.linearRampToValueAtTime(1,now+.004);
-  if(len>.06){g.gain.setValueAtTime(1,now+len-.02);g.gain.linearRampToValueAtTime(0,now+len)}
+  if(real>.06){g.gain.setValueAtTime(1,now+real-.02);g.gain.linearRampToValueAtTime(0,now+real)}
   src.start(0,off,len);setTalking(true);return true;
 }
 function setTalking(on){talkTok++;$('#screen').classList.toggle('talking',on)}
@@ -352,13 +380,14 @@ function beepEl(id,low){
   return el;
 }
 let retry=null;  // id cujo som o Safari recusou no toque (precisa de um clique)
-function playEl(el,id,off,len){
+function playEl(el,id,off,len,rate){
   stopAll();
+  rate=rate||1;try{el.preservesPitch=false;el.webkitPreservesPitch=false;el.playbackRate=rate}catch(e){}
   try{el.currentTime=off||0}catch(e){}
   el.volume=GAIN[level-1];
   el.onended=()=>{if(cur===el){cur=null;setTalking(false)}};
   cur=el;setTalking(true);
-  if(len)curTimer=setTimeout(()=>{if(cur===el){try{el.pause()}catch(e){}cur=null;setTalking(false)}},len*1000+20);
+  if(len)curTimer=setTimeout(()=>{if(cur===el){try{el.pause()}catch(e){}cur=null;setTalking(false)}},len/rate*1000+20);
   const p=el.play();
   if(p&&p.catch)p.catch(err=>{if(cur===el){cur=null;setTalking(false)}if(err&&err.name==='NotAllowedError')retry=id});
 }
@@ -366,7 +395,7 @@ function play(id){
   audio();
   if(fastMode&&playFast(id))return true;
   const el=getEl(id);
-  if(el){const t=sounds.has(id)?trimOf(id):null;playEl(el,id,t?t[0]:0,t?t[1]-t[0]:0);return true}
+  if(el){const t=sounds.has(id)?trimOf(id):null,rt=sounds.has(id)?(FX[fxOf(id)].rate||1):1;playEl(el,id,t?t[0]:0,t?t[1]-t[0]:0,rt);return true}
   playEl(beepEl(id,id==='playrec'),id);return false;
 }
 let unlocked=false;
@@ -383,8 +412,8 @@ function preload(){ORDER.forEach(id=>{beepEl(id,false);beepBuf(id,false)});beepE
 function setLevel(n){level=n;if(master)master.gain.value=GAIN[n-1];try{localStorage.setItem('tel-vol',n)}catch(e){}renderVol()}
 function renderVol(){document.querySelectorAll('.seg').forEach(s=>s.classList.toggle('on',+s.dataset.lv<=level))}
 
-async function setSound(id,ab,type,ms,t0,t1){
-  const ent={ab,type,ms:ms||0};if(t1>t0){ent.t0=t0;ent.t1=t1}
+async function setSound(id,ab,type,ms,t0,t1,fx){
+  const ent={ab,type,ms:ms||0};if(t1>t0){ent.t0=t0;ent.t1=t1}if(fx&&FX[fx]&&fx!=='none')ent.fx=fx
   sounds.set(id,ent);bufs.delete(id);dropEl(id);getEl(id);refreshPanel();
   try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
   await dbPut(id,ent);decodeFor(id);
@@ -467,7 +496,7 @@ function refreshPanel(){
   $('#pDel').disabled=!sel||!sounds.has(sel);
   $('#pDel').textContent='🗑 Apagar';delArm=null;
   $('#kidDel').disabled=!sounds.has('kid');
-  renderRec();drawTrim();
+  renderRec();drawTrim();renderFx();
 }
 
 function pressKey(id,el){
@@ -513,7 +542,7 @@ function setMode(cfg){
 $('#exitCfg').onclick=()=>setMode(false);
 function renderMode(){
   $('#modeBtn').textContent=fastMode?'⚡ Som rápido: ligado':'🐢 Som rápido: desligado (compatível)';
-  $('#modeNote').textContent=fastMode?'Resposta imediata. Se algum som sumir (por exemplo com a chave de silencioso do iPhone), desligue.':'Usa o player comum: toca mesmo no silencioso, mas pode demorar mais ao trocar de tecla.';
+  $('#modeNote').textContent=fastMode?'Resposta imediata e todos os efeitos de voz. Se algum som sumir (por exemplo com a chave de silencioso do iPhone), desligue.':'Usa o player comum: toca mesmo no silencioso, mas pode demorar mais ao trocar de tecla, e os efeitos de voz ficam simples (sem o robô).';
 }
 $('#modeBtn').onclick=()=>{fastMode=!fastMode;stopAll();try{localStorage.setItem('tel-modo',fastMode?'fast':'compat')}catch(e){}renderMode();if(fastMode)wake()};
 renderMode();
@@ -546,8 +575,8 @@ $('#pFile').onchange=async e=>{
 function b64(ab){let s='';const u=new Uint8Array(ab);for(let i=0;i<u.length;i+=0x8000)s+=String.fromCharCode.apply(null,u.subarray(i,i+0x8000));return btoa(s)}
 function unb64(s){const bin=atob(s),u=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);return u.buffer}
 $('#bBackup').onclick=()=>{
-  const out={app:'telefone-divertido',v:1,sounds:{}};
-  sounds.forEach((v,id)=>{if(id!=='kid')out.sounds[id]={type:v.type,data:b64(v.ab),ms:v.ms,t0:v.t0,t1:v.t1}});
+  const out={app:'telefone-divertido',v:1,kidFx,sounds:{}};
+  sounds.forEach((v,id)=>{if(id!=='kid')out.sounds[id]={type:v.type,data:b64(v.ab),ms:v.ms,t0:v.t0,t1:v.t1,fx:v.fx}});
   if(!Object.keys(out.sounds).length){toast('Ainda não há sons gravados para guardar.');return}
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(out)],{type:'application/json'}));
   a.download='telefone-divertido-backup.json';document.body.appendChild(a);a.click();a.remove();toast('Backup salvo.',2500);
@@ -556,7 +585,8 @@ $('#bRestore').onchange=async e=>{
   const f=e.target.files&&e.target.files[0];e.target.value='';if(!f)return;
   try{
     const j=JSON.parse(await f.text());if(j.app!=='telefone-divertido')throw 0;
-    let n=0;for(const [id,v] of Object.entries(j.sounds||{})){if(!NAMES[id])continue;await setSound(id,unb64(v.data),v.type,v.ms,v.t0,v.t1);n++}
+    if(FX[j.kidFx]){kidFx=j.kidFx;try{localStorage.setItem('tel-fx-kid',kidFx)}catch(e){}renderFx()}
+    let n=0;for(const [id,v] of Object.entries(j.sounds||{})){if(!NAMES[id])continue;await setSound(id,unb64(v.data),v.type,v.ms,v.t0,v.t1,v.fx);n++}
     toast(n+' som(ns) restaurado(s).',3000);
   }catch(err){toast('Esse arquivo não parece um backup deste telefone.',5000)}
 };
@@ -633,6 +663,22 @@ $('#trimAuto').onclick=async()=>{
   if(sd.t0<.02&&sd.t1>b.duration-.02){delete sd.t0;delete sd.t1}
   await dbPut(sel,sd);drawTrim();refreshPanel();play(sel);
 };
+
+/* ============ efeitos de voz ============ */
+function chips(box,current,pick){
+  box.innerHTML='';
+  Object.entries(FX).forEach(([k,v])=>{const b=document.createElement('button');b.className='pb sm'+(k===current?' on':'');b.textContent=v.name;b.onclick=()=>pick(k);box.appendChild(b)});
+}
+function renderFx(){
+  chips($('#fxRow'),sel&&sounds.has(sel)?fxOf(sel):'none',async k=>{
+    const sd=sounds.get(sel);if(!sd)return;if(k==='none')delete sd.fx;else sd.fx=k;
+    await dbPut(sel,sd);renderFx();play(sel);
+  });
+  chips($('#kidFxRow'),kidFx,k=>{
+    kidFx=k;try{localStorage.setItem('tel-fx-kid',k)}catch(e){}renderFx();
+    if(sounds.has('kid'))play('kid');else toast('Grave algo no botão do microfone para ouvir o efeito.',3500);
+  });
+}
 
 /* ============ início ============ */
 (async function init(){
